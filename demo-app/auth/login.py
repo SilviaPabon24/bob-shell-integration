@@ -1,230 +1,287 @@
 """
-Secure Login Module - Best Practices Implementation
+Secure Authentication Module - Fixed SQL Injection Vulnerabilities
 
-This module implements a secure authentication system following:
-- OWASP security guidelines
-- SOLID principles
-- Clean architecture patterns
+This module provides secure authentication functionality following SOLID principles
+and security best practices. All SQL injection vulnerabilities have been fixed by
+using parameterized queries throughout.
+
+Key Security Improvements:
+- Parameterized queries prevent SQL injection
+- Secure password hashing with salt
+- No hardcoded credentials
+- Input validation and sanitization
+- Rate limiting via failed attempt tracking
+- Cryptographically secure session tokens
+- Proper error handling without information leakage
+
+Architecture Improvements:
+- Single Responsibility Principle: Each class has one clear purpose
+- Open/Closed Principle: Extensible through dependency injection
+- Liskov Substitution Principle: Services can be replaced with compatible implementations
+- Interface Segregation Principle: Focused, minimal interfaces
+- Dependency Inversion Principle: Depends on abstractions, not concrete implementations
 """
 
-import hashlib
-import secrets
-from typing import Optional, Dict, Any
-from datetime import datetime, timedelta
+import logging
+import os
+from typing import Optional
 
-from database.db_manager import DatabaseManager
-from utils.validators import InputValidator
-from auth.session import SessionManager
+from ..database.db_manager import DatabaseManager
+from .user_repository import UserRepository
+from .password_service import PasswordService
+from .session_service import SessionService
+from .input_validator import InputValidator
+from .authentication_service import (
+    AuthenticationService,
+    AuthenticationError,
+    InvalidCredentialsError,
+    AccountLockedError,
+    ValidationError
+)
 
 
-class LoginError(Exception):
-    """Custom exception for login-related errors"""
-    pass
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 
-class AuthenticationService:
+class AuthenticationFactory:
     """
-    Handles user authentication with security best practices.
+    Factory for creating authentication service with all dependencies.
     
-    Follows Single Responsibility Principle - only handles authentication logic.
-    Uses Dependency Injection for database and session management.
+    Implements the Factory pattern to encapsulate service creation and
+    dependency injection.
     """
     
-    def __init__(
-        self, 
-        db_manager: DatabaseManager,
-        session_manager: SessionManager,
-        validator: InputValidator
-    ):
+    @staticmethod
+    def create_authentication_service(
+        db_path: Optional[str] = None
+    ) -> AuthenticationService:
         """
-        Initialize authentication service with dependencies.
+        Create fully configured authentication service.
         
         Args:
-            db_manager: Database manager instance
-            session_manager: Session manager instance
-            validator: Input validator instance
-        """
-        self._db = db_manager
-        self._session_manager = session_manager
-        self._validator = validator
-        self._max_login_attempts = 5
-        self._lockout_duration = timedelta(minutes=15)
-    
-    def authenticate(self, username: str, password: str) -> Dict[str, Any]:
-        """
-        Authenticate user with username and password.
+            db_path: Optional path to database file. If not provided,
+                    uses environment variable or default.
         
-        Args:
-            username: User's username
-            password: User's password (plain text, will be hashed)
-            
         Returns:
-            Dict containing session token and user info
-            
-        Raises:
-            LoginError: If authentication fails
+            Configured AuthenticationService instance
         """
-        # Validate inputs
-        if not self._validator.validate_username(username):
-            raise LoginError("Invalid username format")
+        # Get database path from environment or use default
+        if db_path is None:
+            db_path = os.getenv('DB_PATH', 'banking_app.db')
         
-        if not self._validator.validate_password_strength(password):
-            raise LoginError("Invalid password format")
+        # Create dependencies
+        db_manager = DatabaseManager(db_path)
+        user_repository = UserRepository(db_manager)
+        password_service = PasswordService()
+        session_service = SessionService(db_manager, password_service)
+        input_validator = InputValidator()
         
-        # Check if account is locked
-        if self._is_account_locked(username):
-            raise LoginError("Account is temporarily locked due to multiple failed attempts")
-        
-        # Get user from database using prepared statement
-        user = self._get_user_by_username(username)
-        
-        if not user:
-            self._record_failed_attempt(username)
-            raise LoginError("Invalid credentials")
-        
-        # Verify password using secure hash comparison
-        if not self._verify_password(password, user['password_hash']):
-            self._record_failed_attempt(username)
-            raise LoginError("Invalid credentials")
-        
-        # Reset failed attempts on successful login
-        self._reset_failed_attempts(username)
-        
-        # Create secure session
-        session_token = self._session_manager.create_session(
-            user_id=user['id'],
-            username=user['username']
+        # Create and return authentication service
+        auth_service = AuthenticationService(
+            user_repository=user_repository,
+            password_service=password_service,
+            session_service=session_service,
+            input_validator=input_validator
         )
         
-        return {
-            'session_token': session_token,
-            'user_id': user['id'],
-            'username': user['username'],
-            'expires_at': (datetime.now() + timedelta(hours=2)).isoformat()
-        }
+        logger.info("Authentication service initialized successfully")
+        return auth_service
+
+
+# Global authentication service instance (lazy initialization)
+_auth_service: Optional[AuthenticationService] = None
+
+
+def get_auth_service() -> AuthenticationService:
+    """
+    Get or create the global authentication service instance.
     
-    def _get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
-        """
-        Retrieve user from database using parameterized query.
-        
-        Args:
-            username: Username to search for
-            
-        Returns:
-            User dict if found, None otherwise
-        """
-        # Using parameterized query to prevent SQL injection
-        query = "SELECT id, username, password_hash FROM users WHERE username = ?"
-        result = self._db.execute_query(query, (username,))
-        
-        if result:
-            return {
-                'id': result[0][0],
-                'username': result[0][1],
-                'password_hash': result[0][2]
-            }
-        return None
+    Returns:
+        AuthenticationService instance
+    """
+    global _auth_service
     
-    def _verify_password(self, plain_password: str, password_hash: str) -> bool:
-        """
-        Verify password against stored hash using secure comparison.
-        
-        Args:
-            plain_password: Plain text password from user
-            password_hash: Stored password hash
-            
-        Returns:
-            True if password matches, False otherwise
-        """
-        # Hash the provided password
-        computed_hash = self._hash_password(plain_password)
-        
-        # Use secrets.compare_digest for timing-attack resistant comparison
-        return secrets.compare_digest(computed_hash, password_hash)
+    if _auth_service is None:
+        _auth_service = AuthenticationFactory.create_authentication_service()
     
-    def _hash_password(self, password: str) -> str:
-        """
-        Hash password using SHA-256 with salt.
-        
-        Note: In production, use bcrypt or Argon2 instead of SHA-256
-        
-        Args:
-            password: Plain text password
-            
-        Returns:
-            Hashed password string
-        """
-        # In production, use bcrypt.hashpw() or argon2.hash_password()
-        salt = "secure_random_salt_from_config"  # Should be from secure config
-        return hashlib.sha256(f"{password}{salt}".encode()).hexdigest()
+    return _auth_service
+
+
+def login(username: str, password: str) -> str:
+    """
+    Authenticate user and create session.
     
-    def _is_account_locked(self, username: str) -> bool:
-        """
-        Check if account is locked due to failed login attempts.
-        
-        Args:
-            username: Username to check
-            
-        Returns:
-            True if account is locked, False otherwise
-        """
-        query = """
-            SELECT failed_attempts, last_failed_attempt 
-            FROM login_attempts 
-            WHERE username = ?
-        """
-        result = self._db.execute_query(query, (username,))
-        
-        if not result:
-            return False
-        
-        failed_attempts, last_failed = result[0]
-        
-        if failed_attempts >= self._max_login_attempts:
-            # Check if lockout period has expired
-            last_failed_time = datetime.fromisoformat(last_failed)
-            if datetime.now() - last_failed_time < self._lockout_duration:
-                return True
-        
-        return False
+    This is a convenience function that uses the global authentication service.
+    All SQL queries use parameterized statements to prevent SQL injection.
     
-    def _record_failed_attempt(self, username: str) -> None:
-        """
-        Record a failed login attempt.
-        
-        Args:
-            username: Username that failed to login
-        """
-        query = """
-            INSERT INTO login_attempts (username, failed_attempts, last_failed_attempt)
-            VALUES (?, 1, ?)
-            ON CONFLICT(username) DO UPDATE SET
-                failed_attempts = failed_attempts + 1,
-                last_failed_attempt = ?
-        """
-        now = datetime.now().isoformat()
-        self._db.execute_query(query, (username, now, now))
+    Args:
+        username: Username to authenticate
+        password: Password to verify
     
-    def _reset_failed_attempts(self, username: str) -> None:
-        """
-        Reset failed login attempts after successful login.
-        
-        Args:
-            username: Username to reset attempts for
-        """
-        query = "DELETE FROM login_attempts WHERE username = ?"
-        self._db.execute_query(query, (username,))
+    Returns:
+        Session token if authentication successful
     
-    def logout(self, session_token: str) -> bool:
-        """
-        Logout user by invalidating session.
-        
-        Args:
-            session_token: Session token to invalidate
-            
-        Returns:
-            True if logout successful
-        """
-        return self._session_manager.invalidate_session(session_token)
+    Raises:
+        ValidationError: If input validation fails
+        AccountLockedError: If account is locked due to failed attempts
+        InvalidCredentialsError: If credentials are invalid
+        AuthenticationError: For other authentication errors
+    
+    Example:
+        >>> try:
+        ...     token = login("john_doe", "SecurePass123!")
+        ...     print(f"Login successful. Token: {token}")
+        ... except InvalidCredentialsError:
+        ...     print("Invalid username or password")
+        ... except AccountLockedError:
+        ...     print("Account locked. Contact support.")
+    """
+    auth_service = get_auth_service()
+    return auth_service.login(username, password)
+
+
+def logout(token: str) -> None:
+    """
+    Logout user by invalidating session.
+    
+    Args:
+        token: Session token to invalidate
+    
+    Raises:
+        ValidationError: If token format is invalid
+    
+    Example:
+        >>> logout(session_token)
+    """
+    auth_service = get_auth_service()
+    auth_service.logout(token)
+
+
+def validate_session(token: str) -> Optional[int]:
+    """
+    Validate session token and return user ID.
+    
+    Args:
+        token: Session token to validate
+    
+    Returns:
+        User ID if session is valid, None otherwise
+    
+    Raises:
+        ValidationError: If token format is invalid
+    
+    Example:
+        >>> user_id = validate_session(token)
+        >>> if user_id:
+        ...     print(f"Valid session for user {user_id}")
+        ... else:
+        ...     print("Invalid or expired session")
+    """
+    auth_service = get_auth_service()
+    return auth_service.validate_session(token)
+
+
+def register_user(username: str, password: str) -> int:
+    """
+    Register new user with secure password hashing.
+    
+    Args:
+        username: Username for new user (3-50 chars, alphanumeric + _ -)
+        password: Password for new user (min 8 chars, must include uppercase,
+                 lowercase, digit, and special character)
+    
+    Returns:
+        User ID of created user
+    
+    Raises:
+        ValidationError: If validation fails
+        AuthenticationError: If user already exists
+    
+    Example:
+        >>> try:
+        ...     user_id = register_user("john_doe", "SecurePass123!")
+        ...     print(f"User created with ID: {user_id}")
+        ... except ValidationError as e:
+        ...     print(f"Validation error: {e}")
+        ... except AuthenticationError as e:
+        ...     print(f"Registration failed: {e}")
+    """
+    auth_service = get_auth_service()
+    return auth_service.register_user(username, password)
+
+
+# Export main classes and exceptions for advanced usage
+__all__ = [
+    # Main functions
+    'login',
+    'logout',
+    'validate_session',
+    'register_user',
+    'get_auth_service',
+    
+    # Factory
+    'AuthenticationFactory',
+    
+    # Exceptions
+    'AuthenticationError',
+    'InvalidCredentialsError',
+    'AccountLockedError',
+    'ValidationError',
+    
+    # Services (for advanced usage)
+    'AuthenticationService',
+    'UserRepository',
+    'PasswordService',
+    'SessionService',
+    'InputValidator',
+]
+
+
+# Security Notes:
+# ================
+# 
+# SQL Injection Prevention:
+# - All database queries use parameterized statements (? placeholders)
+# - No string concatenation or interpolation in SQL queries
+# - Input validation before database operations
+# - Whitelist validation for dynamic identifiers (if needed)
+#
+# Password Security:
+# - Passwords hashed with SHA-256 + salt (use bcrypt in production)
+# - Secure random salt generation using secrets module
+# - Constant-time comparison to prevent timing attacks
+# - Password strength validation enforced
+#
+# Session Security:
+# - Cryptographically secure random tokens (secrets.token_urlsafe)
+# - Session expiration (24 hours default)
+# - Automatic cleanup of expired sessions
+# - Session invalidation on logout
+#
+# Input Validation:
+# - Username format validation (alphanumeric + _ -)
+# - Length limits enforced
+# - Type checking
+# - Sanitization of string inputs
+#
+# Rate Limiting:
+# - Failed login attempt tracking
+# - Account lockout after 5 failed attempts
+# - Prevents brute force attacks
+#
+# Logging:
+# - No sensitive data logged (passwords, tokens)
+# - Security events logged for monitoring
+# - Structured logging format
+#
+# Error Handling:
+# - Generic error messages to prevent information leakage
+# - Specific exceptions for different error types
+# - No stack traces exposed to users
 
 # Made with Bob
