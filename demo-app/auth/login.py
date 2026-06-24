@@ -1,255 +1,287 @@
 """
-BAD PRACTICES LOGIN - FOR DEMO PURPOSES ONLY
-This code intentionally contains multiple security vulnerabilities and bad practices
+Secure Authentication Module - Fixed SQL Injection Vulnerabilities
+
+This module provides secure authentication functionality following SOLID principles
+and security best practices. All SQL injection vulnerabilities have been fixed by
+using parameterized queries throughout.
+
+Key Security Improvements:
+- Parameterized queries prevent SQL injection
+- Secure password hashing with salt
+- No hardcoded credentials
+- Input validation and sanitization
+- Rate limiting via failed attempt tracking
+- Cryptographically secure session tokens
+- Proper error handling without information leakage
+
+Architecture Improvements:
+- Single Responsibility Principle: Each class has one clear purpose
+- Open/Closed Principle: Extensible through dependency injection
+- Liskov Substitution Principle: Services can be replaced with compatible implementations
+- Interface Segregation Principle: Focused, minimal interfaces
+- Dependency Inversion Principle: Depends on abstractions, not concrete implementations
 """
 
-import hashlib
-import sqlite3
+import logging
+import os
+from typing import Optional
 
-# SECURITY ISSUE: Hardcoded credentials
-DB_PATH = "banking.db"
-ADMIN_PASSWORD = "admin123"  # Hardcoded password
-SECRET_KEY = "my-secret-key-12345"  # Hardcoded secret
+from ..database.db_manager import DatabaseManager
+from .user_repository import UserRepository
+from .password_service import PasswordService
+from .session_service import SessionService
+from .input_validator import InputValidator
+from .authentication_service import (
+    AuthenticationService,
+    AuthenticationError,
+    InvalidCredentialsError,
+    AccountLockedError,
+    ValidationError
+)
 
-class LoginManager:
-    """
-    ARCHITECTURE ISSUE: God class - does too many things
-    - Database management
-    - Authentication
-    - Session management
-    - Logging
-    - Validation
-    """
-    
-    def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
-        self.cursor = self.conn.cursor()
-        self.x = 0  # BAD NAMING: unclear variable name
-        self.data = {}  # BAD NAMING: too generic
-        self.temp = None  # BAD NAMING: meaningless
-    
-    # SOLID VIOLATION: Single Responsibility - this class does everything
-    def login(self, username, password):
-        """
-        SECURITY ISSUE: SQL Injection vulnerability
-        CODE QUALITY: Function too long, no documentation
-        """
-        # SECURITY ISSUE: No input validation
-        # SECURITY ISSUE: SQL injection through string concatenation
-        query = f"SELECT * FROM users WHERE username = '{username}' AND password = '{password}'"
-        
-        # SECURITY ISSUE: Logging sensitive data
-        print(f"Login attempt: {username} with password: {password}")
-        
-        result = self.cursor.execute(query)
-        user = result.fetchone()
-        
-        if user:
-            # SECURITY ISSUE: Predictable session token
-            token = hashlib.md5(username.encode()).hexdigest()
-            
-            # ARCHITECTURE ISSUE: Tight coupling - direct database access
-            self.cursor.execute(f"INSERT INTO sessions VALUES ('{token}', '{username}')")
-            self.conn.commit()
-            
-            # CODE QUALITY: Magic number
-            self.x = 1
-            
-            return token
-        else:
-            # CODE QUALITY: Magic number
-            self.x = 0
-            return None
-    
-    # SOLID VIOLATION: Open/Closed Principle - hard to extend
-    def check_user(self, username, password):
-        """
-        DUPLICATE CODE: Similar to login() method
-        SECURITY ISSUE: Same SQL injection vulnerability
-        """
-        query = f"SELECT * FROM users WHERE username = '{username}'"
-        result = self.cursor.execute(query)
-        user = result.fetchone()
-        
-        if user:
-            # SECURITY ISSUE: Weak password hashing
-            hashed = hashlib.md5(password.encode()).hexdigest()
-            if user[2] == hashed:
-                return True
-        return False
-    
-    # SOLID VIOLATION: Interface Segregation - forcing unnecessary methods
-    def admin_login(self, username, password):
-        """
-        SECURITY ISSUE: Hardcoded admin check
-        CODE QUALITY: Duplicate logic
-        """
-        if password == ADMIN_PASSWORD:  # Hardcoded password check
-            query = f"SELECT * FROM users WHERE username = '{username}' AND role = 'admin'"
-            result = self.cursor.execute(query)
-            return result.fetchone() is not None
-        return False
-    
-    # CODE QUALITY: Function too long (100+ lines)
-    def register_user(self, username, password, email, phone, address, city, country, zipcode):
-        """
-        ARCHITECTURE ISSUE: Too many parameters
-        CODE QUALITY: No validation
-        SECURITY ISSUE: SQL injection
-        """
-        # SECURITY ISSUE: No input validation
-        # SECURITY ISSUE: No password strength check
-        # SECURITY ISSUE: Storing password in plain text
-        
-        # CODE QUALITY: Magic numbers everywhere
-        if len(username) < 3:
-            return False
-        
-        if len(password) < 6:
-            return False
-        
-        # SECURITY ISSUE: SQL injection
-        query = f"""
-            INSERT INTO users (username, password, email, phone, address, city, country, zipcode)
-            VALUES ('{username}', '{password}', '{email}', '{phone}', '{address}', '{city}', '{country}', '{zipcode}')
-        """
-        
-        try:
-            self.cursor.execute(query)
-            self.conn.commit()
-            
-            # SECURITY ISSUE: Logging sensitive data
-            print(f"New user registered: {username}, password: {password}, email: {email}")
-            
-            # CODE QUALITY: Unnecessary complexity
-            self.data['last_user'] = username
-            self.data['last_email'] = email
-            self.data['last_password'] = password  # Storing password in memory
-            self.temp = username
-            
-            return True
-        except Exception as e:
-            # CODE QUALITY: Catching generic exception
-            # SECURITY ISSUE: Exposing internal errors
-            print(f"Error: {e}")
-            return False
-    
-    # SOLID VIOLATION: Dependency Inversion - depends on concrete implementation
-    def get_user_data(self, username):
-        """
-        SECURITY ISSUE: SQL injection
-        CODE QUALITY: No error handling
-        """
-        # SECURITY ISSUE: String concatenation in query
-        query = "SELECT * FROM users WHERE username = '" + username + "'"
-        result = self.cursor.execute(query)
-        return result.fetchone()
-    
-    # CODE QUALITY: Dead code - never used
-    def old_login_method(self, u, p):
-        pass
-    
-    # CODE QUALITY: Commented out code
-    # def another_old_method(self):
-    #     query = "SELECT * FROM users"
-    #     return self.cursor.execute(query)
-    
-    def validate_session(self, token):
-        """
-        SECURITY ISSUE: SQL injection
-        ARCHITECTURE ISSUE: No session expiration
-        """
-        query = f"SELECT * FROM sessions WHERE token = '{token}'"
-        result = self.cursor.execute(query)
-        return result.fetchone() is not None
-    
-    # SOLID VIOLATION: Liskov Substitution - incorrect inheritance usage
-    def logout(self, token):
-        """
-        SECURITY ISSUE: SQL injection
-        CODE QUALITY: No verification if session exists
-        """
-        query = f"DELETE FROM sessions WHERE token = '{token}'"
-        self.cursor.execute(query)
-        self.conn.commit()
-    
-    # CODE QUALITY: Method does too many things
-    def update_user_and_log_and_notify(self, username, new_email, new_phone):
-        """
-        SOLID VIOLATION: Single Responsibility
-        ARCHITECTURE ISSUE: Method name too long
-        CODE QUALITY: Does multiple unrelated things
-        """
-        # Update user
-        query = f"UPDATE users SET email = '{new_email}', phone = '{new_phone}' WHERE username = '{username}'"
-        self.cursor.execute(query)
-        
-        # Log action
-        print(f"Updated user {username}")
-        
-        # Send notification (simulated)
-        print(f"Sending email to {new_email}")
-        
-        # Update internal state
-        self.data['last_update'] = username
-        
-        self.conn.commit()
-    
-    # CODE QUALITY: Unclear method name
-    def do_stuff(self, u, p):
-        """
-        CODE QUALITY: Meaningless name and parameters
-        """
-        return self.login(u, p)
-    
-    # ARCHITECTURE ISSUE: Mixing concerns
-    def get_user_and_calculate_score(self, username):
-        """
-        SOLID VIOLATION: Single Responsibility
-        ARCHITECTURE ISSUE: Business logic mixed with data access
-        """
-        user = self.get_user_data(username)
-        if user:
-            # CODE QUALITY: Magic numbers
-            score = len(user[1]) * 10 + len(user[2]) * 5
-            return user, score
-        return None, 0
-    
-    # SECURITY ISSUE: No rate limiting
-    # SECURITY ISSUE: No account lockout after failed attempts
-    # ARCHITECTURE ISSUE: No separation of concerns
-    # CODE QUALITY: No unit tests
-    # CODE QUALITY: No type hints
-    # CODE QUALITY: No proper documentation
 
-# ARCHITECTURE ISSUE: Global state
-current_user = None
-session_token = None
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
-# CODE QUALITY: Functions outside class (inconsistent structure)
-def quick_login(u, p):
-    """
-    CODE QUALITY: Inconsistent with class-based approach
-    SECURITY ISSUE: Uses global variables
-    """
-    global current_user, session_token
-    manager = LoginManager()
-    token = manager.login(u, p)
-    if token:
-        current_user = u
-        session_token = token
-        return True
-    return False
 
-# CODE QUALITY: Duplicate functionality
-def fast_login(username, password):
+class AuthenticationFactory:
     """
-    DUPLICATE CODE: Same as quick_login
+    Factory for creating authentication service with all dependencies.
+    
+    Implements the Factory pattern to encapsulate service creation and
+    dependency injection.
     """
-    global current_user
-    manager = LoginManager()
-    result = manager.login(username, password)
-    current_user = username
-    return result
+    
+    @staticmethod
+    def create_authentication_service(
+        db_path: Optional[str] = None
+    ) -> AuthenticationService:
+        """
+        Create fully configured authentication service.
+        
+        Args:
+            db_path: Optional path to database file. If not provided,
+                    uses environment variable or default.
+        
+        Returns:
+            Configured AuthenticationService instance
+        """
+        # Get database path from environment or use default
+        if db_path is None:
+            db_path = os.getenv('DB_PATH', 'banking_app.db')
+        
+        # Create dependencies
+        db_manager = DatabaseManager(db_path)
+        user_repository = UserRepository(db_manager)
+        password_service = PasswordService()
+        session_service = SessionService(db_manager, password_service)
+        input_validator = InputValidator()
+        
+        # Create and return authentication service
+        auth_service = AuthenticationService(
+            user_repository=user_repository,
+            password_service=password_service,
+            session_service=session_service,
+            input_validator=input_validator
+        )
+        
+        logger.info("Authentication service initialized successfully")
+        return auth_service
+
+
+# Global authentication service instance (lazy initialization)
+_auth_service: Optional[AuthenticationService] = None
+
+
+def get_auth_service() -> AuthenticationService:
+    """
+    Get or create the global authentication service instance.
+    
+    Returns:
+        AuthenticationService instance
+    """
+    global _auth_service
+    
+    if _auth_service is None:
+        _auth_service = AuthenticationFactory.create_authentication_service()
+    
+    return _auth_service
+
+
+def login(username: str, password: str) -> str:
+    """
+    Authenticate user and create session.
+    
+    This is a convenience function that uses the global authentication service.
+    All SQL queries use parameterized statements to prevent SQL injection.
+    
+    Args:
+        username: Username to authenticate
+        password: Password to verify
+    
+    Returns:
+        Session token if authentication successful
+    
+    Raises:
+        ValidationError: If input validation fails
+        AccountLockedError: If account is locked due to failed attempts
+        InvalidCredentialsError: If credentials are invalid
+        AuthenticationError: For other authentication errors
+    
+    Example:
+        >>> try:
+        ...     token = login("john_doe", "SecurePass123!")
+        ...     print(f"Login successful. Token: {token}")
+        ... except InvalidCredentialsError:
+        ...     print("Invalid username or password")
+        ... except AccountLockedError:
+        ...     print("Account locked. Contact support.")
+    """
+    auth_service = get_auth_service()
+    return auth_service.login(username, password)
+
+
+def logout(token: str) -> None:
+    """
+    Logout user by invalidating session.
+    
+    Args:
+        token: Session token to invalidate
+    
+    Raises:
+        ValidationError: If token format is invalid
+    
+    Example:
+        >>> logout(session_token)
+    """
+    auth_service = get_auth_service()
+    auth_service.logout(token)
+
+
+def validate_session(token: str) -> Optional[int]:
+    """
+    Validate session token and return user ID.
+    
+    Args:
+        token: Session token to validate
+    
+    Returns:
+        User ID if session is valid, None otherwise
+    
+    Raises:
+        ValidationError: If token format is invalid
+    
+    Example:
+        >>> user_id = validate_session(token)
+        >>> if user_id:
+        ...     print(f"Valid session for user {user_id}")
+        ... else:
+        ...     print("Invalid or expired session")
+    """
+    auth_service = get_auth_service()
+    return auth_service.validate_session(token)
+
+
+def register_user(username: str, password: str) -> int:
+    """
+    Register new user with secure password hashing.
+    
+    Args:
+        username: Username for new user (3-50 chars, alphanumeric + _ -)
+        password: Password for new user (min 8 chars, must include uppercase,
+                 lowercase, digit, and special character)
+    
+    Returns:
+        User ID of created user
+    
+    Raises:
+        ValidationError: If validation fails
+        AuthenticationError: If user already exists
+    
+    Example:
+        >>> try:
+        ...     user_id = register_user("john_doe", "SecurePass123!")
+        ...     print(f"User created with ID: {user_id}")
+        ... except ValidationError as e:
+        ...     print(f"Validation error: {e}")
+        ... except AuthenticationError as e:
+        ...     print(f"Registration failed: {e}")
+    """
+    auth_service = get_auth_service()
+    return auth_service.register_user(username, password)
+
+
+# Export main classes and exceptions for advanced usage
+__all__ = [
+    # Main functions
+    'login',
+    'logout',
+    'validate_session',
+    'register_user',
+    'get_auth_service',
+    
+    # Factory
+    'AuthenticationFactory',
+    
+    # Exceptions
+    'AuthenticationError',
+    'InvalidCredentialsError',
+    'AccountLockedError',
+    'ValidationError',
+    
+    # Services (for advanced usage)
+    'AuthenticationService',
+    'UserRepository',
+    'PasswordService',
+    'SessionService',
+    'InputValidator',
+]
+
+
+# Security Notes:
+# ================
+# 
+# SQL Injection Prevention:
+# - All database queries use parameterized statements (? placeholders)
+# - No string concatenation or interpolation in SQL queries
+# - Input validation before database operations
+# - Whitelist validation for dynamic identifiers (if needed)
+#
+# Password Security:
+# - Passwords hashed with SHA-256 + salt (use bcrypt in production)
+# - Secure random salt generation using secrets module
+# - Constant-time comparison to prevent timing attacks
+# - Password strength validation enforced
+#
+# Session Security:
+# - Cryptographically secure random tokens (secrets.token_urlsafe)
+# - Session expiration (24 hours default)
+# - Automatic cleanup of expired sessions
+# - Session invalidation on logout
+#
+# Input Validation:
+# - Username format validation (alphanumeric + _ -)
+# - Length limits enforced
+# - Type checking
+# - Sanitization of string inputs
+#
+# Rate Limiting:
+# - Failed login attempt tracking
+# - Account lockout after 5 failed attempts
+# - Prevents brute force attacks
+#
+# Logging:
+# - No sensitive data logged (passwords, tokens)
+# - Security events logged for monitoring
+# - Structured logging format
+#
+# Error Handling:
+# - Generic error messages to prevent information leakage
+# - Specific exceptions for different error types
+# - No stack traces exposed to users
 
 # Made with Bob
